@@ -1,0 +1,20 @@
+[project]
+name = "face-models"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "JISV7", email = "139592416+JISV7@users.noreply.github.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "numpy>=2.5.5",
+    "ruff>=0.17.7",
+]
+
+[project.scripts]
+face-models = "face_models:main"
+
+[build-system]
+requires = ["uv_build>=0.13.8,<0.14.0"]
+build-backend = "uv_build"
