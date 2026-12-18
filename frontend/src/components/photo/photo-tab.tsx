@@ -42,6 +42,8 @@ export function PhotoTab() {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
   const [fileError, setFileError] = useState<string | null>(null)
   const [selected, setSelected] = useState(0)
+  /** Cambia en cada análisis para volver a animar la entrada de los resultados. */
+  const [runId, setRunId] = useState(0)
   const controllerRef = useRef<AbortController | null>(null)
   /** Se reintentará el análisis en cuanto el servidor vuelva a estar conectado. */
   const retryOnReconnect = useRef(false)
@@ -65,6 +67,7 @@ export function PhotoTab() {
       const controller = new AbortController()
       controllerRef.current = controller
       setPhase({ kind: 'analyzing' })
+      setRunId((id) => id + 1)
       setSelected(0)
 
       try {
@@ -161,7 +164,7 @@ export function PhotoTab() {
   }, [])
 
   const fileAlert = fileError ? (
-    <Alert variant="destructive" aria-live="polite">
+    <Alert variant="destructive" aria-live="polite" className="animate-in duration-200 fade-in-0">
       <AlertCircle aria-hidden="true" />
       <AlertTitle>No se pudo usar el archivo</AlertTitle>
       <AlertDescription>{fileError}</AlertDescription>
@@ -231,13 +234,18 @@ export function PhotoTab() {
 
         <Card className="py-5">
           <CardContent className="px-5" aria-live="polite" aria-busy={analyzing}>
-            <ResultsPanel
-              phase={phase}
-              selected={selected}
-              onSelect={handleSelect}
-              detailRef={detailRef}
-              onRetry={() => file && image && void analyze(file, image)}
-            />
+            <div
+              key={`${phase.kind}-${runId}`}
+              className="animate-in duration-300 ease-out fade-in-0 slide-in-from-bottom-1"
+            >
+              <ResultsPanel
+                phase={phase}
+                selected={selected}
+                onSelect={handleSelect}
+                detailRef={detailRef}
+                onRetry={() => file && image && void analyze(file, image)}
+              />
+            </div>
           </CardContent>
         </Card>
       </div>

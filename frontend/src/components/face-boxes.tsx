@@ -36,7 +36,7 @@ export function FaceBoxes({ faces, mediaWidth, mediaHeight, selected, onSelect }
         } as CSSProperties
 
         const box = cn(
-          'absolute rounded-md border-2 border-(--box-color) shadow-[0_0_0_1px_rgb(0_0_0/0.25)] transition-[box-shadow,opacity] duration-150',
+          'absolute animate-in rounded-md border-2 duration-300 fade-in-0 zoom-in-95 border-(--box-color) shadow-[0_0_0_1px_rgb(0_0_0/0.25)] transition-[box-shadow,opacity] duration-150',
           numbered && selected !== undefined && !isSelected && 'opacity-60',
           isSelected && 'shadow-[0_0_0_3px_var(--color-background)] opacity-100',
         )

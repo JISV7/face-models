@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
 
 import type { FaceResult } from '@/lib/api'
@@ -25,6 +25,12 @@ export const EmotionResult = memo(function EmotionResult({
   className,
 }: EmotionResultProps) {
   const { visible, zero } = splitScores(face)
+  // Las barras crecen desde 0 al aparecer; después solo se animan los cambios de valor.
+  const [grown, setGrown] = useState(false)
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setGrown(true))
+    return () => cancelAnimationFrame(id)
+  }, [])
   const unclear = face.confidence < LOW_CONFIDENCE_THRESHOLD
   const dominant = emotionLabel(face.dominant_emotion)
 
@@ -78,7 +84,7 @@ export const EmotionResult = memo(function EmotionResult({
                 className="block h-full origin-left rounded-full transition-transform duration-500 ease-out"
                 style={{
                   backgroundColor: EMOTION_COLOR_VAR[key],
-                  transform: `scaleX(${Math.min(100, value) / 100})`,
+                  transform: `scaleX(${grown ? Math.min(100, value) / 100 : 0})`,
                 }}
               />
             </span>
