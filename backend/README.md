@@ -7,7 +7,7 @@ Minimal backend for the university demo. It exposes the exact API contract expec
 
 ## API contract
 
-- `GET /health` -> `{"status":"ok","model":"deepface"}`
+- `GET /health` -> `{"status":"ok","model":"emotiefflib"}`
 - `POST /api/v1/analyze` (`multipart/form-data`, field `file`, image jpg/png/webp/avif, max 8 MB)
 
 Example success response:
@@ -35,7 +35,7 @@ Example success response:
 }
 ```
 
-When no face is detected (DeepFace raises `ValueError` with `enforce_detection=True`), the API returns:
+When no face is detected, the API returns:
 
 ```json
 { "faces_detected": 0, "latency_ms": 82.1, "faces": [] }
@@ -45,7 +45,7 @@ When no face is detected (DeepFace raises `ValueError` with `enforce_detection=T
 
 1. Open `backend/emotion_backend.ipynb` in Google Colab (CPU runtime is enough).
 2. Run cells **in order**.
-3. Wait for the model warm-up (first run downloads DeepFace weights).
+3. Wait for the model warm-up (first run downloads the YOLOv11n and EmotiEffLib weights).
 4. Copy the printed `https://*.trycloudflare.com` URL.
 5. Paste it into the Vercel frontend and click **Test & Save** (it calls `GET /health`).
 6. Keep the notebook running while recording.
@@ -84,8 +84,10 @@ Local URL for the frontend (when testing locally): `http://127.0.0.1:8000`.
 
 ## Implementation notes / sources
 
-- **DeepFace**: `DeepFace.analyze(..., actions=['emotion'])` returns emotion scores + dominant emotion; face region is included in the result. No-face cases can raise `ValueError` when detection is enforced. DeepFace supports backend engines and documents `DEEPFACE_BACKEND_ENGINE=onnx|tensorflow|pytorch`.  
-  Source: https://github.com/serengil/deepface (README)
+- **Face detection — DeepFace YOLOv11n (ONNX)**: face regions come from DeepFace's `yolov11n` detector (`deepface.modules.modeling.build_model("face_detector", "yolov11n")`), run directly on the image (with the same black border `extract_faces` uses) to avoid DeepFace's OpenCV eye-alignment step. It detects small faces in group photos accurately and avoids the false/duplicate detections of the old Haar cascade (`opencv`), while running fast on CPU via `onnxruntime`. It downloads its weights automatically on first run. You can override the detector with `EMOTION_DETECTOR_BACKEND` (e.g. `retinaface`, `centerface`).  
+  Source: https://github.com/serengil/deepface (README, backend engines)
+- **Emotion classification — EmotiEffLib (ONNX)**: detected RGB face crops are classified by `EmotiEffLibRecognizer(engine="onnx", model_name="enet_b2_7")` from `emotiefflib.facial_analysis` (successor of HSEmotion). `enet_b2_7` is trained on AffectNet and predicts the exact 7 emotions exposed by the API (`Anger, Disgust, Fear, Happiness, Neutral, Sadness, Surprise`); scores are returned as percentages. It runs on CPU via ONNX Runtime and downloads its weights to `~/.emotiefflib/` on first run. Override the model with `EMOTION_MODEL_NAME` (e.g. `enet_b2_8`, which adds `Contempt`; that class is dropped and the remaining 7 scores are renormalized to 100%).  
+  Source: https://github.com/sb-ai-lab/EmotiEffLib
 - **FastAPI file uploads**: `UploadFile`/`File(...)` require `python-multipart`; uploaded files are form-data.  
   Source: https://fastapi.tiangolo.com/tutorial/request-files/
 - **FastAPI CORS**: `CORSMiddleware` with explicit origins/methods/headers; wildcard origins cannot be combined with credentials.  
@@ -96,7 +98,6 @@ Local URL for the frontend (when testing locally): `http://127.0.0.1:8000`.
 ## Known demo caveats
 
 - Quick Tunnel URL is ephemeral and request-limited (not for production) — fine for the video demo.
-- First request is slower if warm-up didn't run; the notebook warms up before starting the tunnel.
-- Emotion confidence is DeepFace's emotion score (0-100 scale) for the dominant label; the UI should display it as returned.
-- The detector backend is **YOLOv11n (ONNX)**: it detects small faces in group photos accurately and avoids the false/duplicate detections of the old Haar cascade (`opencv`), while running fast on CPU via `onnxruntime`. It downloads its ~10 MB weights automatically on first run. You can override it with `EMOTION_DETECTOR_BACKEND` (e.g. `retinaface`, `centerface`).
-- Detected boxes are deduplicated (IoU >= 0.5) as a safety net against duplicate faces, and uploads are decoded with Pillow first so EXIF orientation and AVIF files work.
+- First request is slower if warm-up didn't run; the notebook/app warms up the YOLOv11n detector and EmotiEffLib model before serving.
+- Emotion confidence is EmotiEffLib's probability (0-100 scale) for the dominant label; the UI should display it as returned.
+- Detected boxes are deduplicated (IoU >= 0.5) as a safety net against duplicate faces, and uploads are decoded with Pillow first (resized to max 1024 px) so EXIF orientation and AVIF files work.

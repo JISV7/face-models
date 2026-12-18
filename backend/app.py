@@ -20,7 +20,8 @@ from typing import Any
 
 import cv2
 import numpy as np
-from deepface import DeepFace
+from deepface.modules.modeling import build_model
+from emotiefflib.facial_analysis import EmotiEffLibRecognizer
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image, ImageOps
@@ -28,6 +29,8 @@ from PIL import Image, ImageOps
 # --- Config -----------------------------------------------------------------
 # DeepFace backend engine (documented in serengil/deepface README):
 # export DEEPFACE_BACKEND_ENGINE=onnx  # or tensorflow, pytorch
+# DeepFace is used for face detection only; its ONNX YOLO models run on
+# onnxruntime (already required).
 os.environ.setdefault("DEEPFACE_BACKEND_ENGINE", "onnx")
 
 # YOLOv11n (ONNX) is far more accurate than the Haar cascade ("opencv") backend:
@@ -35,6 +38,23 @@ os.environ.setdefault("DEEPFACE_BACKEND_ENGINE", "onnx")
 # staying fast on CPU because it runs on onnxruntime (already required).
 # Override with EMOTION_DETECTOR_BACKEND if needed (e.g. "retinaface", "centerface").
 DETECTOR_BACKEND = os.environ.get("EMOTION_DETECTOR_BACKEND", "yolov11n")
+
+# EmotiEffLib (successor of HSEmotion) classifies facial emotions on CPU with
+# AffectNet-trained EfficientNet models via ONNX Runtime. "enet_b2_7" predicts
+# the exact 7 emotions exposed by the API. Override with EMOTION_MODEL_NAME if
+# needed (e.g. "enet_b2_8"; 8-class models also return "Contempt", which we drop
+# and renormalize).
+EMOTION_MODEL_NAME = os.environ.get("EMOTION_MODEL_NAME", "enet_b2_7")
+
+EMOTION_LABEL_MAP = {
+    "Anger": "angry",
+    "Disgust": "disgust",
+    "Fear": "fear",
+    "Happiness": "happy",
+    "Sadness": "sad",
+    "Surprise": "surprise",
+    "Neutral": "neutral",
+}
 
 MAX_UPLOAD_MB = 8
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
@@ -45,7 +65,7 @@ ALLOWED_CONTENT_TYPES = {
     "image/webp",
     "image/avif",
 }
-MODEL_NAME = "deepface"
+MODEL_NAME = "emotiefflib"
 EMOTIONS = ["angry", "disgust", "fear", "happy", "sad", "surprise", "neutral"]
 
 app = FastAPI(title="Emotion Recognition Demo API", version="1.0.0")
@@ -183,29 +203,133 @@ def _normalize_face(face: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def analyze_image(image: np.ndarray) -> list[dict[str, Any]]:
-    """Run DeepFace emotion analysis and return normalized faces.
+_detector: Any = None
+_emotion_recognizer: Any = None
 
-    DeepFace.analyze() returns a dict (single face) or list[dict] (multiple faces)
-    depending on version/input; we handle both. When no face is detected and
-    enforce_detection=True, DeepFace raises ValueError.
+
+def _get_detector() -> Any:
+    """Build (once) the DeepFace face detector selected by DETECTOR_BACKEND."""
+    global _detector
+    if _detector is None:
+        _detector = build_model(task="face_detector", model_name=DETECTOR_BACKEND)
+    return _detector
+
+
+def _get_emotion_recognizer() -> Any:
+    """Build (once) the EmotiEffLib ONNX emotion classifier and its weights."""
+    global _emotion_recognizer
+    if _emotion_recognizer is None:
+        _emotion_recognizer = EmotiEffLibRecognizer(
+            engine="onnx",
+            model_name=EMOTION_MODEL_NAME,
+        )
+    return _emotion_recognizer
+
+
+def _detect_faces(image: np.ndarray) -> list[dict[str, Any]]:
+    """Detect faces with DeepFace's detector backend and return regions.
+
+    We add a black border before detection, like DeepFace.extract_faces does,
+    so faces/artifacts touching the image edges are handled consistently. This
+    avoids spurious edge detections without calling DeepFace's OpenCV eye
+    alignment (unavailable in opencv 5.1 headless).
     """
-    # DeepFace docs: DeepFace.analyze(img_path=..., actions=['emotion'])
-    # img_path accepts a numpy array (BGR/RGB image) in addition to file paths.
-    result = DeepFace.analyze(
-        img_path=image,
-        actions=["emotion"],
-        enforce_detection=True,
-        detector_backend=DETECTOR_BACKEND,
-        silent=True,
+    detector = _get_detector()
+    height, width = image.shape[:2]
+    height_border = int(0.5 * height)
+    width_border = int(0.5 * width)
+    padded = cv2.copyMakeBorder(
+        image,
+        height_border,
+        height_border,
+        width_border,
+        width_border,
+        cv2.BORDER_CONSTANT,
+        value=[0, 0, 0],
     )
 
-    if isinstance(result, dict):
-        results = [result]
-    else:
-        results = list(result)
+    faces: list[dict[str, Any]] = []
+    for area in detector.detect_faces(padded):
+        x = int(area.x) - width_border
+        y = int(area.y) - height_border
+        left = max(0, min(width, x))
+        top = max(0, min(height, y))
+        right = max(0, min(width, x + int(area.w)))
+        bottom = max(0, min(height, y + int(area.h)))
+        if right <= left or bottom <= top:
+            continue
+        faces.append(
+            {
+                "region": {
+                    "x": left,
+                    "y": top,
+                    "w": right - left,
+                    "h": bottom - top,
+                }
+            }
+        )
+    return faces
 
-    return [_normalize_face(face) for face in _dedupe_faces(results)]
+
+def _classify_emotions(crops_rgb: list[np.ndarray]) -> list[dict[str, float]]:
+    """Classify RGB face crops with EmotiEffLib, returning error scores in %."""
+    recognizer = _get_emotion_recognizer()
+    _, raw_scores = recognizer.predict_emotions(crops_rgb, logits=False)
+    index_to_label = recognizer.idx_to_emotion_class
+    results: list[dict[str, float]] = []
+    for row in np.asarray(raw_scores):
+        scores = {emotion: 0.0 for emotion in EMOTIONS}
+        total = 0.0
+        for index, probability in enumerate(row):
+            key = EMOTION_LABEL_MAP.get(index_to_label.get(index, ""))
+            if key is None:
+                # 8-class models include "Contempt"; ignore it and renormalize.
+                continue
+            value = float(probability) * 100.0
+            scores[key] += value
+            total += value
+        if total > 0:
+            scores = {
+                emotion: value * 100.0 / total
+                for emotion, value in scores.items()
+            }
+        results.append(scores)
+    return results
+
+
+def analyze_image(image: np.ndarray) -> list[dict[str, Any]]:
+    """Detect faces with YOLOv11n and classify their emotions with EmotiEffLib.
+
+    `image` is expected as BGR (OpenCV) and is the already-resized image used
+    for detection coordinates. Face crops are converted to RGB for EmotiEffLib.
+    """
+    faces = _dedupe_faces(_detect_faces(image))
+    if not faces:
+        return []
+
+    crops_rgb: list[np.ndarray] = []
+    for face in faces:
+        region = face["region"]
+        crop_bgr = image[
+            region["y"] : region["y"] + region["h"],
+            region["x"] : region["x"] + region["w"],
+        ]
+        crops_rgb.append(cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2RGB))
+
+    emotion_scores = _classify_emotions(crops_rgb)
+    results: list[dict[str, Any]] = []
+    for face, scores in zip(faces, emotion_scores):
+        dominant = max(EMOTIONS, key=lambda emotion: scores.get(emotion, 0.0))
+        results.append(
+            _normalize_face(
+                {
+                    "emotion": scores,
+                    "dominant_emotion": dominant,
+                    "region": face["region"],
+                }
+            )
+        )
+    return results
 
 
 @app.get("/health")
@@ -246,12 +370,8 @@ async def analyze(file: UploadFile = File(...)) -> dict[str, Any]:
 
     try:
         faces = analyze_image(image)
-    except ValueError:
-        # DeepFace raises ValueError when enforce_detection=True and no face is found.
-        latency_ms = round((time.perf_counter() - started) * 1000, 2)
-        return {"faces_detected": 0, "latency_ms": latency_ms, "faces": []}
     except Exception as exc:  # pragma: no cover - defensive for demo runtime
-        raise HTTPException(status_code=500, detail=f"Analysis failed: {type(exc).__name__}") from exc
+        raise HTTPException(status_code=500, detail=f"Analysis failed: {type(exc).__name__}: {exc}") from exc
 
     latency_ms = round((time.perf_counter() - started) * 1000, 2)
     return {
@@ -262,23 +382,19 @@ async def analyze(file: UploadFile = File(...)) -> dict[str, Any]:
 
 
 def warmup() -> None:
-    """Load DeepFace emotion model weights before serving/tunneling."""
-    dummy = np.zeros((224, 224, 3), dtype=np.uint8)
-    # enforce_detection=False so the dummy image doesn't fail the warm-up.
-    DeepFace.analyze(
-        img_path=dummy,
-        actions=["emotion"],
-        enforce_detection=False,
-        detector_backend=DETECTOR_BACKEND,
-        silent=True,
-    )
+    """Load the face detector and EmotiEffLib weights before serving."""
+    _get_detector()
+    recognizer = _get_emotion_recognizer()
+    # Exercise the ONNX session once so the first request stays fast.
+    dummy_face = np.zeros((224, 224, 3), dtype=np.uint8)
+    recognizer.predict_emotions(dummy_face, logits=False)
 
 
 if __name__ == "__main__":
     import uvicorn
 
     # Warm up before accepting requests (weights download happens here).
-    print("Warming up DeepFace model (first run may download weights)...")
+    print("Warming up detector and EmotiEffLib model (first run may download weights)...")
     warmup()
     print("Model ready. Starting server on http://127.0.0.1:8000")
     uvicorn.run(app, host="127.0.0.1", port=8000)
