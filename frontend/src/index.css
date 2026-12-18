@@ -17,6 +17,13 @@
     --color-sidebar-foreground: var(--sidebar-foreground);
     --color-sidebar: var(--sidebar);
     --color-chart-5: var(--chart-5);
+    --color-emotion-happy: var(--emotion-happy);
+    --color-emotion-angry: var(--emotion-angry);
+    --color-emotion-disgust: var(--emotion-disgust);
+    --color-emotion-fear: var(--emotion-fear);
+    --color-emotion-sad: var(--emotion-sad);
+    --color-emotion-surprise: var(--emotion-surprise);
+    --color-emotion-neutral: var(--emotion-neutral);
     --color-chart-4: var(--chart-4);
     --color-chart-3: var(--chart-3);
     --color-chart-2: var(--chart-2);
@@ -49,6 +56,20 @@
 }
 
 :root {
+    --emotion-happy: #f2a600;
+    --emotion-angry: #ec4647;
+    --emotion-disgust: #008a17;
+    --emotion-fear: #6a4ce2;
+    --emotion-sad: #257de0;
+    --emotion-surprise: #ee7fac;
+    --emotion-neutral: #00b894;
+    --emotion-happy-ink: #1a1300;
+    --emotion-angry-ink: #ffffff;
+    --emotion-disgust-ink: #ffffff;
+    --emotion-fear-ink: #ffffff;
+    --emotion-sad-ink: #ffffff;
+    --emotion-surprise-ink: #1f0a12;
+    --emotion-neutral-ink: #00140f;
     --background: oklch(0.985 0.003 286);
     --foreground: oklch(0.145 0 0);
     --card: oklch(1 0 0);
@@ -84,6 +105,20 @@
 }
 
 .dark {
+    --emotion-happy: #d28e05;
+    --emotion-angry: #eb6263;
+    --emotion-disgust: #0aac23;
+    --emotion-fear: #9887ef;
+    --emotion-sad: #338ced;
+    --emotion-surprise: #e24d8b;
+    --emotion-neutral: #00a888;
+    --emotion-happy-ink: #0b0b10;
+    --emotion-angry-ink: #0b0b10;
+    --emotion-disgust-ink: #0b0b10;
+    --emotion-fear-ink: #0b0b10;
+    --emotion-sad-ink: #0b0b10;
+    --emotion-surprise-ink: #0b0b10;
+    --emotion-neutral-ink: #0b0b10;
     --background: oklch(0.155 0.012 285);
     --foreground: oklch(0.985 0 0);
     --card: oklch(0.2 0.014 285);

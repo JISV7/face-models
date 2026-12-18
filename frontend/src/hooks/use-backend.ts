@@ -17,6 +17,8 @@ export interface BackendContextValue {
   closeSettings: () => void
   /** Marca el servidor como caído y abre el diálogo con la URL guardada. */
   reportUnreachable: () => void
+  /** Una petición correcta confirma que el servidor responde. */
+  reportReachable: () => void
   testAndSave: (rawUrl: string) => Promise<TestResult>
 }
 

@@ -61,6 +61,8 @@ export function BackendProvider({ children }: { children: ReactNode }) {
     setDialogOpen(true)
   }, [])
 
+  const reportReachable = useCallback(() => setStatus('connected'), [])
+
   const testAndSave = useCallback(
     async (rawUrl: string): Promise<TestResult> => {
       const check = validateBackendUrl(rawUrl)
@@ -96,6 +98,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       openSettings,
       closeSettings,
       reportUnreachable,
+      reportReachable,
       testAndSave,
     }),
     [
@@ -106,6 +109,7 @@ export function BackendProvider({ children }: { children: ReactNode }) {
       openSettings,
       closeSettings,
       reportUnreachable,
+      reportReachable,
       testAndSave,
     ],
   )

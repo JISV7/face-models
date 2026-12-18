@@ -3,6 +3,7 @@ import { ImageIcon, Video } from 'lucide-react'
 import { AppHeader } from '@/components/app-header'
 import { BackendProvider } from '@/components/backend-provider'
 import { BackendUrlDialog } from '@/components/backend-url-dialog'
+import { PhotoTab } from '@/components/photo/photo-tab'
 import { Card, CardContent } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
@@ -30,11 +31,7 @@ export default function App() {
               </TabsTrigger>
             </TabsList>
             <TabsContent value="foto">
-              <Card>
-                <CardContent className="py-10 text-center text-sm text-muted-foreground">
-                  Aquí podrás subir una foto para analizarla.
-                </CardContent>
-              </Card>
+              <PhotoTab />
             </TabsContent>
             <TabsContent value="video">
               <Card>
