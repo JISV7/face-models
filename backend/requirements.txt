@@ -1,7 +1,8 @@
 # Backend dependencies (local testing). 
 # Versions verified from PyPI on 2026-12-17 (latest at check time):
 #   fastapi==0.168.1, uvicorn==0.58.0, python-multipart==0.0.35,
-#   numpy==2.5.5, opencv-python-headless==5.1.0.95, deepface==0.0.106, onnxruntime==1.32.0
+#   numpy==2.5.5, opencv-python-headless==5.1.0.95, deepface==0.0.106, onnxruntime==1.32.0,
+#   pillow==13.0.0
 # The Colab notebook installs unpinned packages to get latest-at-runtime.
 fastapi==0.168.1
 uvicorn[standard]==0.58.0
@@ -9,6 +10,8 @@ python-multipart==0.0.35
 numpy==2.5.5
 opencv-python-headless==5.1.0.95
 deepface==0.0.106
+# Pillow decodes AVIF and applies EXIF orientation before analysis.
+pillow==13.0.0
 # DeepFace backend engine (lightweight, CPU-friendly). The DeepFace README documents
 # DEEPFACE_BACKEND_ENGINE=onnx|tensorflow|pytorch (see serengil/deepface README).
 onnxruntime==1.32.0

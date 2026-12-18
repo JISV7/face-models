@@ -3,8 +3,8 @@
 import {
   type ChangeEvent,
   type DragEvent,
+  useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
@@ -23,7 +23,9 @@ type Mode = "upload" | "photo" | "video";
 type ConnStatus = "idle" | "checking" | "ok" | "error";
 
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
-const ACCEPTED = ["image/jpeg", "image/png", "image/webp"];
+const ACCEPTED = ["image/jpeg", "image/png", "image/webp", "image/avif"];
+// Backend resizes images so the longest side is at most 1024 before analysis.
+const BACKEND_MAX_IMAGE_SIDE = 1024;
 
 function isEmotionKey(value: string): value is EmotionKey {
   return (EMOTIONS as string[]).includes(value);
@@ -71,17 +73,23 @@ async function makeFaceThumb(
     img.onerror = () => reject(new Error("img load error"));
   });
 
+  // The backend returns regions in the coordinate space of the resized image
+  // (longest side <= 1024); map them back to the original image dimensions.
+  const longestSide = Math.max(img.naturalWidth, img.naturalHeight);
+  const backendScale =
+    longestSide > BACKEND_MAX_IMAGE_SIDE
+      ? BACKEND_MAX_IMAGE_SIDE / longestSide
+      : 1;
+  const faceX = region.x / backendScale;
+  const faceY = region.y / backendScale;
+  const faceW = region.w / backendScale;
+  const faceH = region.h / backendScale;
+
   const pad = 0.2;
-  const x = Math.max(0, Math.floor(region.x - region.w * pad));
-  const y = Math.max(0, Math.floor(region.y - region.h * pad));
-  const w = Math.min(
-    img.naturalWidth - x,
-    Math.floor(region.w * (1 + pad * 2)),
-  );
-  const h = Math.min(
-    img.naturalHeight - y,
-    Math.floor(region.h * (1 + pad * 2)),
-  );
+  const x = Math.max(0, Math.floor(faceX - faceW * pad));
+  const y = Math.max(0, Math.floor(faceY - faceH * pad));
+  const w = Math.min(img.naturalWidth - x, Math.ceil(faceW * (1 + pad * 2)));
+  const h = Math.min(img.naturalHeight - y, Math.ceil(faceH * (1 + pad * 2)));
   if (w <= 0 || h <= 0) return null;
 
   const size = 160;
@@ -132,7 +140,7 @@ export function EmotionAnalyzer() {
     };
   }, [previewUrl]);
 
-  function stopCamera() {
+  const stopCamera = useCallback(() => {
     if (streamRef.current) {
       for (const track of streamRef.current.getTracks()) track.stop();
       streamRef.current = null;
@@ -141,7 +149,7 @@ export function EmotionAnalyzer() {
       videoRef.current.srcObject = null;
     }
     setCameraReady(false);
-  }
+  }, []);
 
   async function refreshDevices() {
     if (!navigator.mediaDevices?.enumerateDevices) return;
@@ -153,60 +161,67 @@ export function EmotionAnalyzer() {
     }
   }
 
-  async function startCamera(deviceId?: string) {
-    setCameraError(null);
-    setCameraReady(false);
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraError("Este navegador no soporta acceso a cámara.");
+  // Manage camera lifecycle by mode / selected device.
+  useEffect(() => {
+    if (mode !== "photo" && mode !== "video") {
+      stopCamera();
       return;
     }
+
+    let cancelled = false;
+    setCameraError(null);
+    setCameraReady(false);
     stopCamera();
-    try {
-      const constraints: MediaStreamConstraints = {
-        video: deviceId ? { deviceId: { exact: deviceId } } : true,
-        audio: false,
-      };
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play().catch(() => undefined);
+
+    async function initCamera() {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setCameraError("Este navegador no soporta acceso a cámara.");
+        return;
       }
-      setCameraReady(true);
-      // refresh labels after permission granted
-      await refreshDevices();
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : "No se pudo acceder a la cámara.";
-      setCameraError(`No se pudo iniciar la cámara: ${msg}`);
-    }
-  }
+      try {
+        const constraints: MediaStreamConstraints = {
+          video: selectedDeviceId
+            ? { deviceId: { exact: selectedDeviceId } }
+            : true,
+          audio: false,
+        };
+        const stream = await navigator.mediaDevices.getUserMedia(constraints);
+        if (cancelled) {
+          for (const track of stream.getTracks()) track.stop();
+          return;
+        }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play().catch(() => undefined);
+        }
+        setCameraReady(true);
 
-  // manage camera lifecycle by mode
-  useEffect(() => {
-    if (mode === "photo" || mode === "video") {
-      void startCamera(selectedDeviceId || undefined);
-    } else {
-      stopCamera();
+        // Refresh labels/ids after permission is granted.
+        const all = await navigator.mediaDevices.enumerateDevices();
+        if (cancelled) return;
+        const cams = all.filter((d) => d.kind === "videoinput");
+        setDevices(cams);
+        if (!selectedDeviceId && cams.length > 0) {
+          setSelectedDeviceId(cams[0].deviceId);
+        }
+      } catch (err) {
+        if (cancelled) return;
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "No se pudo acceder a la cámara.";
+        setCameraError(`No se pudo iniciar la cámara: ${msg}`);
+      }
     }
+
+    void initCamera();
+
     return () => {
-      // stop when leaving camera modes / unmount
+      cancelled = true;
+      stopCamera();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode]);
-
-  // restart camera when device changes while in camera mode
-  useEffect(() => {
-    if ((mode === "photo" || mode === "video") && selectedDeviceId) {
-      void startCamera(selectedDeviceId);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedDeviceId]);
-
-  // stop on unmount
-  useEffect(() => {
-    return () => stopCamera();
-  }, []);
+  }, [mode, selectedDeviceId, stopCamera]);
 
   async function handleTestConnection() {
     const normalized = normalizeBaseUrl(baseUrl);
@@ -238,7 +253,7 @@ export function EmotionAnalyzer() {
   async function loadImageFile(file: File) {
     setError(null);
     if (!ACCEPTED.includes(file.type)) {
-      setError("Formato no soportado. Usa JPG, PNG o WEBP.");
+      setError("Formato no soportado. Usa JPG, PNG, WEBP o AVIF.");
       return;
     }
     if (file.size > MAX_UPLOAD_BYTES) {
@@ -471,6 +486,7 @@ export function EmotionAnalyzer() {
             </div>
             {mode === "upload" && (
               <div className="space-y-4">
+                {/* biome-ignore lint/a11y/noStaticElementInteractions: drag-and-drop is an enhancement; the file picker below is keyboard accessible. */}
                 <div
                   onDrop={handleDrop}
                   onDragOver={handleDragOver}
@@ -480,13 +496,13 @@ export function EmotionAnalyzer() {
                     Arrastra una imagen aquí
                   </p>
                   <p className="mt-1 text-xs text-muted">
-                    JPG, PNG o WEBP · máximo 8 MB
+                    JPG, PNG, WEBP o AVIF · máximo 8 MB
                   </p>
                   <label className="mt-4 inline-flex cursor-pointer items-center rounded-lg border border-border bg-white px-4 py-2 text-sm font-medium text-foreground shadow-sm transition hover:bg-[#f8fbfa]">
                     Seleccionar archivo
                     <input
                       type="file"
-                      accept="image/jpeg,image/png,image/webp"
+                      accept="image/jpeg,image/png,image/webp,image/avif"
                       className="hidden"
                       onChange={handleFileChange}
                     />
@@ -715,6 +731,7 @@ export function EmotionAnalyzer() {
               </div>
               <div className="relative overflow-hidden rounded-xl border border-border bg-[#f3f6f5]">
                 {previewUrl ? (
+                  // biome-ignore lint/performance/noImgElement: local blob/data preview URLs cannot be optimized by next/image.
                   <img
                     src={previewUrl}
                     alt="Vista previa de la imagen seleccionada"
@@ -845,6 +862,7 @@ export function EmotionAnalyzer() {
                           {multi ? (
                             <div className="h-12 w-12 flex-none overflow-hidden rounded-full border border-border bg-surface-muted">
                               {thumb ? (
+                                // biome-ignore lint/performance/noImgElement: face crop is a generated data URL, not a remote asset.
                                 <img
                                   src={thumb}
                                   alt={`Rostro ${index + 1}`}

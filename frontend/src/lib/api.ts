@@ -10,7 +10,7 @@ export function normalizeBaseUrl(url: string): string {
 export function getApiBaseUrl(): string {
   if (typeof window === "undefined") return DEFAULT_BASE_URL;
   const stored = window.localStorage.getItem(STORAGE_KEY);
-  const value = stored && stored.trim() ? stored : DEFAULT_BASE_URL;
+  const value = stored?.trim() ? stored : DEFAULT_BASE_URL;
   return normalizeBaseUrl(value);
 }
 

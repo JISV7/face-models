@@ -8,7 +8,7 @@ Minimal backend for the university demo. It exposes the exact API contract expec
 ## API contract
 
 - `GET /health` -> `{"status":"ok","model":"deepface"}`
-- `POST /api/v1/analyze` (`multipart/form-data`, field `file`, image jpg/png/webp, max 8 MB)
+- `POST /api/v1/analyze` (`multipart/form-data`, field `file`, image jpg/png/webp/avif, max 8 MB)
 
 Example success response:
 
@@ -98,4 +98,5 @@ Local URL for the frontend (when testing locally): `http://127.0.0.1:8000`.
 - Quick Tunnel URL is ephemeral and request-limited (not for production) — fine for the video demo.
 - First request is slower if warm-up didn't run; the notebook warms up before starting the tunnel.
 - Emotion confidence is DeepFace's emotion score (0-100 scale) for the dominant label; the UI should display it as returned.
-- The detector backend is set to `opencv` for CPU speed/stability in Colab. You can change it if needed, but keep the demo reliable.
+- The detector backend is **YOLOv11n (ONNX)**: it detects small faces in group photos accurately and avoids the false/duplicate detections of the old Haar cascade (`opencv`), while running fast on CPU via `onnxruntime`. It downloads its ~10 MB weights automatically on first run. You can override it with `EMOTION_DETECTOR_BACKEND` (e.g. `retinaface`, `centerface`).
+- Detected boxes are deduplicated (IoU >= 0.5) as a safety net against duplicate faces, and uploads are decoded with Pillow first so EXIF orientation and AVIF files work.

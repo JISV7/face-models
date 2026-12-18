@@ -13,6 +13,7 @@ self-contained form so it can run as a single notebook.
 
 from __future__ import annotations
 
+import io
 import os
 import time
 from typing import Any
@@ -22,16 +23,28 @@ import numpy as np
 from deepface import DeepFace
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from PIL import Image, ImageOps
 
 # --- Config -----------------------------------------------------------------
 # DeepFace backend engine (documented in serengil/deepface README):
 # export DEEPFACE_BACKEND_ENGINE=onnx  # or tensorflow, pytorch
 os.environ.setdefault("DEEPFACE_BACKEND_ENGINE", "onnx")
 
+# YOLOv11n (ONNX) is far more accurate than the Haar cascade ("opencv") backend:
+# it avoids false/duplicate faces and finds small faces in group photos, while
+# staying fast on CPU because it runs on onnxruntime (already required).
+# Override with EMOTION_DETECTOR_BACKEND if needed (e.g. "retinaface", "centerface").
+DETECTOR_BACKEND = os.environ.get("EMOTION_DETECTOR_BACKEND", "yolov11n")
+
 MAX_UPLOAD_MB = 8
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 MAX_IMAGE_SIDE = 1024
-ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp"}
+ALLOWED_CONTENT_TYPES = {
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/avif",
+}
 MODEL_NAME = "deepface"
 EMOTIONS = ["angry", "disgust", "fear", "happy", "sad", "surprise", "neutral"]
 
@@ -71,12 +84,68 @@ def _resize_if_needed(image: np.ndarray, max_side: int = MAX_IMAGE_SIDE) -> np.n
 
 
 def _decode_image(content: bytes) -> np.ndarray:
-    """Decode uploaded bytes into a BGR OpenCV image."""
+    """Decode uploaded bytes into a BGR OpenCV image.
+
+    Pillow is used first so EXIF orientation is applied (matching the browser
+    preview) and formats OpenCV cannot decode on its own, such as AVIF, work.
+    OpenCV stays as a fallback for anything Pillow rejects.
+    """
+    try:
+        with Image.open(io.BytesIO(content)) as pil_image:
+            rgb = ImageOps.exif_transpose(pil_image).convert("RGB")
+            return cv2.cvtColor(np.asarray(rgb), cv2.COLOR_RGB2BGR)
+    except Exception:
+        pass
+
     array = np.frombuffer(content, dtype=np.uint8)
     image = cv2.imdecode(array, cv2.IMREAD_COLOR)
     if image is None:
-        raise HTTPException(status_code=400, detail="Invalid image file. Use jpg, png, or webp.")
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid image file. Use jpg, png, webp, or avif.",
+        )
     return image
+
+
+def _iou(first: dict[str, Any], second: dict[str, Any]) -> float:
+    """Intersection over union of two {x, y, w, h} regions."""
+    ax2 = first["x"] + first["w"]
+    ay2 = first["y"] + first["h"]
+    bx2 = second["x"] + second["w"]
+    by2 = second["y"] + second["h"]
+    inter_w = max(0, min(ax2, bx2) - max(first["x"], second["x"]))
+    inter_h = max(0, min(ay2, by2) - max(first["y"], second["y"]))
+    intersection = inter_w * inter_h
+    if intersection == 0:
+        return 0.0
+    union = first["w"] * first["h"] + second["w"] * second["h"] - intersection
+    return intersection / float(union) if union > 0 else 0.0
+
+
+def _dedupe_faces(faces: list[dict[str, Any]], iou_threshold: float = 0.5) -> list[dict[str, Any]]:
+    """Drop duplicate detections that describe the same face.
+
+    The YOLO backend already applies non-maximum suppression, but keeping this
+    guard avoids showing the same person twice if a detector returns overlapping
+    boxes (the most common cause of "more faces than people").
+    """
+    kept_faces: list[dict[str, Any]] = []
+    kept_boxes: list[dict[str, int]] = []
+    for face in faces:
+        region = face.get("region", {}) or {}
+        box = {
+            "x": int(_native_number(region.get("x", 0))),
+            "y": int(_native_number(region.get("y", 0))),
+            "w": int(_native_number(region.get("w", 0))),
+            "h": int(_native_number(region.get("h", 0))),
+        }
+        if box["w"] <= 0 or box["h"] <= 0:
+            continue
+        if any(_iou(box, other) >= iou_threshold for other in kept_boxes):
+            continue
+        kept_boxes.append(box)
+        kept_faces.append(face)
+    return kept_faces
 
 
 def _normalize_scores(raw: dict[str, Any]) -> dict[str, float]:
@@ -127,7 +196,8 @@ def analyze_image(image: np.ndarray) -> list[dict[str, Any]]:
         img_path=image,
         actions=["emotion"],
         enforce_detection=True,
-        detector_backend="opencv",  # lightweight default, good for CPU demo
+        detector_backend=DETECTOR_BACKEND,
+        silent=True,
     )
 
     if isinstance(result, dict):
@@ -135,7 +205,7 @@ def analyze_image(image: np.ndarray) -> list[dict[str, Any]]:
     else:
         results = list(result)
 
-    return [_normalize_face(face) for face in results]
+    return [_normalize_face(face) for face in _dedupe_faces(results)]
 
 
 @app.get("/health")
@@ -156,7 +226,10 @@ async def analyze(file: UploadFile = File(...)) -> dict[str, Any]:
     if file.content_type not in ALLOWED_CONTENT_TYPES:
         raise HTTPException(
             status_code=400,
-            detail=f"Unsupported content type '{file.content_type}'. Use jpg, png, or webp.",
+            detail=(
+                f"Unsupported content type '{file.content_type}'. "
+                "Use jpg, png, webp, or avif."
+            ),
         )
 
     content = await file.read()
@@ -196,7 +269,8 @@ def warmup() -> None:
         img_path=dummy,
         actions=["emotion"],
         enforce_detection=False,
-        detector_backend="opencv",
+        detector_backend=DETECTOR_BACKEND,
+        silent=True,
     )
 
 
