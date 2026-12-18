@@ -6,8 +6,8 @@ export type Theme = 'light' | 'dark'
 export const THEME_STORAGE_KEY = 'emotion_theme:v1'
 
 const THEME_COLORS: Record<Theme, string> = {
-  light: '#f8f8fc',
-  dark: '#0c0c14',
+  light: '#fafafc',
+  dark: '#0c0c11',
 }
 
 function readTheme(): Theme {

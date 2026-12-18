@@ -164,7 +164,7 @@ export function PhotoTab() {
   }, [])
 
   const fileAlert = fileError ? (
-    <Alert variant="destructive" aria-live="polite" className="animate-in duration-200 fade-in-0">
+    <Alert variant="destructive" className="animate-in duration-200 fade-in-0">
       <AlertCircle aria-hidden="true" />
       <AlertTitle>No se pudo usar el archivo</AlertTitle>
       <AlertDescription>{fileError}</AlertDescription>
@@ -234,6 +234,7 @@ export function PhotoTab() {
 
         <Card className="py-5">
           <CardContent className="px-5" aria-live="polite" aria-busy={analyzing}>
+            <h2 className="sr-only">Resultados del análisis</h2>
             <div
               key={`${phase.kind}-${runId}`}
               className="animate-in duration-300 ease-out fade-in-0 slide-in-from-bottom-1"

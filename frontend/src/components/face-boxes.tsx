@@ -51,7 +51,7 @@ export function FaceBoxes({ faces, mediaWidth, mediaHeight, selected, onSelect }
             key={i}
             type="button"
             style={style}
-            className={cn(box, 'cursor-pointer outline-none focus-visible:ring-[3px] focus-visible:ring-ring')}
+            className={cn(box, 'cursor-pointer outline-none hover:opacity-100 hover:shadow-[0_0_0_3px_var(--color-background)] focus-visible:ring-[3px] focus-visible:ring-ring')}
             onClick={() => onSelect(i)}
             aria-label={label}
             aria-pressed={isSelected}

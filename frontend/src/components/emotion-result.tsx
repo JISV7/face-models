@@ -97,7 +97,7 @@ export const EmotionResult = memo(function EmotionResult({
 
       {zero.length > 0 ? (
         <p className="text-sm text-muted-foreground">
-          <span className="tabular-nums">0 %</span>: {zero.map((z) => emotionLabel(z.key)).join(', ')}
+          <span className="tabular-nums">0&nbsp;%</span>: {zero.map((z) => emotionLabel(z.key)).join(', ')}
         </p>
       ) : null}
     </div>

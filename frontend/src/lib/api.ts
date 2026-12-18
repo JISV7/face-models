@@ -75,7 +75,7 @@ function messageForStatus(status: number): string {
     case 400:
       return 'La imagen no es válida o está dañada. Usa un archivo JPG, PNG o WebP.'
     case 413:
-      return 'La imagen supera el máximo de 8 MB. Usa una imagen más ligera.'
+      return 'La imagen supera el máximo de 8\u00a0MB. Usa una imagen más ligera.'
     case 500:
       return 'El servidor no pudo analizar la imagen. Inténtalo de nuevo.'
     default:

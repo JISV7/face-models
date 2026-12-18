@@ -21,7 +21,7 @@ export function AppHeader() {
             Detección de emociones
           </h1>
           <p className="text-sm text-pretty text-muted-foreground">
-            Analiza expresiones faciales en fotos y videos con DeepFace.
+            Analiza expresiones faciales en fotos y videos con <span translate="no">DeepFace</span>.
           </p>
         </div>
       </div>

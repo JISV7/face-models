@@ -115,7 +115,7 @@ function BackendUrlForm() {
         <p
           id={errorId}
           aria-live="polite"
-          className="text-sm text-destructive empty:hidden"
+          className="text-sm break-words text-destructive empty:hidden"
         >
           {error}
         </p>

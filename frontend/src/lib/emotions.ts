@@ -51,13 +51,13 @@ const percentFormat = new Intl.NumberFormat('es', {
 })
 
 export function formatPercent(value: number): string {
-  return `${percentFormat.format(value)} %`
+  return `${percentFormat.format(value)}\u00a0%`
 }
 
 const msFormat = new Intl.NumberFormat('es', { maximumFractionDigits: 0 })
 
 export function formatMs(value: number): string {
-  return `${msFormat.format(value)} ms`
+  return `${msFormat.format(value)}\u00a0ms`
 }
 
 export interface ScoreEntry {
