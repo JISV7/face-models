@@ -6,7 +6,7 @@ import {
   useState,
   type RefObject,
 } from 'react'
-import { AlertCircle, Loader2, RotateCcw, ScanFace, Timer } from 'lucide-react'
+import { AlertCircle, CircleStop, Loader2, RotateCcw, ScanFace, Timer, X } from 'lucide-react'
 
 import { EmotionResult } from '@/components/emotion-result'
 import { FaceBoxes } from '@/components/face-boxes'
@@ -34,6 +34,7 @@ type Phase =
   | { kind: 'analyzing' }
   | { kind: 'done'; result: AnalyzeResponse; thumbs: string[] }
   | { kind: 'error'; message: string; retryable: boolean }
+  | { kind: 'cancelled' }
 
 export function PhotoTab() {
   const { baseUrl, status, reportUnreachable, reportReachable, openSettings } = useBackend()
@@ -147,8 +148,14 @@ export function PhotoTab() {
     }
   }, [])
 
+  const cancelAnalysis = useCallback(() => {
+    controllerRef.current?.abort()
+    retryOnReconnect.current = false
+    setPhase({ kind: 'cancelled' })
+  }, [])
+
   const analyzing = phase.kind === 'analyzing'
-  const panelDrop = useFileDrop(handleFile, analyzing)
+  const panelDrop = useFileDrop(handleFile)
 
   // Evita que el navegador abra la imagen si se suelta fuera de la zona.
   useEffect(() => {
@@ -164,10 +171,20 @@ export function PhotoTab() {
   }, [])
 
   const fileAlert = fileError ? (
-    <Alert variant="destructive" className="animate-in duration-200 fade-in-0">
+    <Alert variant="destructive" className="relative animate-in pr-10 duration-200 fade-in-0">
       <AlertCircle aria-hidden="true" />
       <AlertTitle>No se pudo usar el archivo</AlertTitle>
       <AlertDescription>{fileError}</AlertDescription>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        onClick={() => setFileError(null)}
+        aria-label="Cerrar aviso"
+        className="absolute top-1.5 right-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
+      >
+        <X aria-hidden="true" />
+      </Button>
     </Alert>
   ) : null
 
@@ -229,7 +246,7 @@ export function PhotoTab() {
             <p className="min-w-0 truncate text-sm text-muted-foreground" title={file?.name}>
               {file?.name}
             </p>
-            <ImageDropzone onFile={handleFile} compact disabled={analyzing} />
+            <ImageDropzone onFile={handleFile} compact />
           </div>
         </Card>
 
@@ -246,6 +263,7 @@ export function PhotoTab() {
                 onSelect={handleSelect}
                 detailRef={detailRef}
                 onRetry={() => file && image && void analyze(file, image)}
+                onCancel={cancelAnalysis}
               />
             </div>
           </CardContent>
@@ -261,9 +279,17 @@ interface ResultsPanelProps {
   onSelect: (index: number) => void
   detailRef: RefObject<HTMLDivElement | null>
   onRetry: () => void
+  onCancel: () => void
 }
 
-function ResultsPanel({ phase, selected, onSelect, detailRef, onRetry }: ResultsPanelProps) {
+function ResultsPanel({
+  phase,
+  selected,
+  onSelect,
+  detailRef,
+  onRetry,
+  onCancel,
+}: ResultsPanelProps) {
   if (phase.kind === 'idle') return null
 
   if (phase.kind === 'analyzing') {
@@ -274,6 +300,25 @@ function ResultsPanel({ phase, selected, onSelect, detailRef, onRetry }: Results
         <p className="max-w-xs text-sm text-pretty text-muted-foreground">
           El primer análisis puede tardar más mientras el servidor descarga el modelo.
         </p>
+        <Button variant="outline" size="sm" onClick={onCancel} className="mt-1">
+          <CircleStop aria-hidden="true" />
+          Cancelar análisis
+        </Button>
+      </div>
+    )
+  }
+
+  if (phase.kind === 'cancelled') {
+    return (
+      <div className="flex flex-col items-center gap-3 py-10 text-center">
+        <p className="font-medium">Análisis cancelado</p>
+        <p className="max-w-xs text-sm text-pretty text-muted-foreground">
+          Vuelve a analizar esta foto o elige otra.
+        </p>
+        <Button variant="outline" size="sm" onClick={onRetry} className="mt-1">
+          <RotateCcw aria-hidden="true" />
+          Analizar de nuevo
+        </Button>
       </div>
     )
   }
