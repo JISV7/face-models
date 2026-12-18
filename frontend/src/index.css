@@ -17,6 +17,7 @@
     --color-sidebar-foreground: var(--sidebar-foreground);
     --color-sidebar: var(--sidebar);
     --color-chart-5: var(--chart-5);
+    --shadow-card: var(--card-shadow);
     --color-emotion-happy: var(--emotion-happy);
     --color-emotion-angry: var(--emotion-angry);
     --color-emotion-disgust: var(--emotion-disgust);
@@ -56,6 +57,7 @@
 }
 
 :root {
+    --card-shadow: 0 1px 2px oklch(0.3 0.05 277 / 0.05), 0 8px 24px -12px oklch(0.3 0.08 277 / 0.14);
     --emotion-happy: #f2a600;
     --emotion-angry: #ec4647;
     --emotion-disgust: #008a17;
@@ -105,6 +107,7 @@
 }
 
 .dark {
+    --card-shadow: 0 1px 2px oklch(0 0 0 / 0.4), 0 12px 32px -12px oklch(0 0 0 / 0.6);
     --emotion-happy: #d28e05;
     --emotion-angry: #eb6263;
     --emotion-disgust: #0aac23;
