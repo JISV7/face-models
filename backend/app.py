@@ -27,6 +27,9 @@ from fastapi.middleware.cors import CORSMiddleware
 # DeepFace backend engine (documented in serengil/deepface README):
 # export DEEPFACE_BACKEND_ENGINE=onnx  # or tensorflow, pytorch
 os.environ.setdefault("DEEPFACE_BACKEND_ENGINE", "onnx")
+# YuNet reads its score threshold from this variable (default 0.9, which missed
+# faces in group photos).
+os.environ.setdefault("yunet_score_threshold", "0.7")
 
 MAX_UPLOAD_MB = 8
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
@@ -127,7 +130,7 @@ def analyze_image(image: np.ndarray) -> list[dict[str, Any]]:
         img_path=image,
         actions=["emotion"],
         enforce_detection=True,
-        detector_backend="opencv",  # lightweight default, good for CPU demo
+        detector_backend="yunet",  # opencv reported a false face on the chin
     )
 
     if isinstance(result, dict):
@@ -196,7 +199,7 @@ def warmup() -> None:
         img_path=dummy,
         actions=["emotion"],
         enforce_detection=False,
-        detector_backend="opencv",
+        detector_backend="yunet",
     )
 
 

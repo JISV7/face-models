@@ -98,4 +98,4 @@ Local URL for the frontend (when testing locally): `http://127.0.0.1:8000`.
 - Quick Tunnel URL is ephemeral and request-limited (not for production) — fine for the video demo.
 - First request is slower if warm-up didn't run; the notebook warms up before starting the tunnel.
 - Emotion confidence is DeepFace's emotion score (0-100 scale) for the dominant label; the UI should display it as returned.
-- The detector backend is set to `opencv` for CPU speed/stability in Colab. You can change it if needed, but keep the demo reliable.
+- The detector backend is set to `yunet` with a score threshold of 0.7 (`yunet_score_threshold`; the default 0.9 missed faces in group photos). It is fast on CPU and avoids the false chin detections seen with `opencv`.

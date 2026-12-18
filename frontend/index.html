@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Demo de detección de emociones faciales en fotos y videos con DeepFace."
+    />
+    <meta name="theme-color" content="#fafafc" />
+    <title>Detección de emociones</title>
+    <script>
+      // Aplica el tema guardado (o el del sistema) antes del primer pintado.
+      ;(function () {
+        var theme
+        try {
+          theme = localStorage.getItem('emotion_theme:v1')
+        } catch (e) {}
+        if (theme !== 'light' && theme !== 'dark') {
+          theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+        }
+        var root = document.documentElement
+        if (theme === 'dark') root.classList.add('dark')
+        root.style.colorScheme = theme
+        document
+          .querySelector('meta[name="theme-color"]')
+          .setAttribute('content', theme === 'dark' ? '#0c0c11' : '#fafafc')
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
