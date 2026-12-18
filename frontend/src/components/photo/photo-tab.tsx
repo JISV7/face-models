@@ -6,10 +6,11 @@ import {
   useState,
   type RefObject,
 } from 'react'
-import { AlertCircle, CircleStop, Loader2, RotateCcw, ScanFace, Timer, X } from 'lucide-react'
+import { AlertCircle, Camera, CircleStop, Loader2, RotateCcw, ScanFace, Timer, X } from 'lucide-react'
 
 import { EmotionResult } from '@/components/emotion-result'
 import { FaceBoxes } from '@/components/face-boxes'
+import { CameraCapture } from '@/components/photo/camera-capture'
 import { ImageDropzone } from '@/components/photo/image-dropzone'
 import { FaceList } from '@/components/photo/face-list'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -43,6 +44,7 @@ export function PhotoTab() {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
   const [fileError, setFileError] = useState<string | null>(null)
   const [selected, setSelected] = useState(0)
+  const [cameraOpen, setCameraOpen] = useState(false)
   /** Cambia en cada análisis para volver a animar la entrada de los resultados. */
   const [runId, setRunId] = useState(0)
   const controllerRef = useRef<AbortController | null>(null)
@@ -188,11 +190,37 @@ export function PhotoTab() {
     </Alert>
   ) : null
 
+  const cameraButton = (
+    <Button type="button" variant="outline" onClick={() => setCameraOpen(true)}>
+      <Camera aria-hidden="true" />
+      Usar la cámara
+    </Button>
+  )
+
+  if (cameraOpen) {
+    return (
+      <div className="grid gap-4">
+        {fileAlert}
+        <CameraCapture
+          onCapture={(captured) => {
+            setCameraOpen(false)
+            void handleFile(captured)
+          }}
+          onClose={() => setCameraOpen(false)}
+        />
+      </div>
+    )
+  }
+
   if (!image) {
     return (
       <div className="grid gap-4">
         {fileAlert}
         <ImageDropzone onFile={handleFile} />
+        <div className="flex items-center justify-center gap-3 text-sm text-muted-foreground">
+          <span>o bien</span>
+          {cameraButton}
+        </div>
       </div>
     )
   }
@@ -246,7 +274,10 @@ export function PhotoTab() {
             <p className="min-w-0 truncate text-sm text-muted-foreground" title={file?.name}>
               {file?.name}
             </p>
-            <ImageDropzone onFile={handleFile} compact />
+            <div className="flex flex-wrap gap-2">
+              {cameraButton}
+              <ImageDropzone onFile={handleFile} compact />
+            </div>
           </div>
         </Card>
 
