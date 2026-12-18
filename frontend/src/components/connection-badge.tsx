@@ -11,11 +11,11 @@ const LABELS: Record<ConnectionStatus, string> = {
 
 const STYLES: Record<ConnectionStatus, string> = {
   connected:
-    'border-emerald-600/25 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/25 dark:text-emerald-300',
+    'border-emerald-600/25 bg-emerald-50 text-emerald-800 dark:border-emerald-400/25 dark:bg-emerald-500/10 dark:text-emerald-300',
   disconnected:
-    'border-red-600/25 bg-red-500/10 text-red-700 dark:border-red-400/25 dark:text-red-300',
+    'border-red-600/25 bg-red-50 text-red-800 dark:border-red-400/25 dark:bg-red-500/10 dark:text-red-300',
   checking:
-    'border-amber-600/25 bg-amber-500/10 text-amber-800 dark:border-amber-400/25 dark:text-amber-300',
+    'border-amber-600/25 bg-amber-50 text-amber-900 dark:border-amber-400/25 dark:bg-amber-500/10 dark:text-amber-300',
 }
 
 const DOTS: Record<ConnectionStatus, string> = {

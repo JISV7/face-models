@@ -66,10 +66,10 @@
     --emotion-surprise: #ee7fac;
     --emotion-neutral: #00b894;
     --emotion-happy-ink: #1a1300;
-    --emotion-angry-ink: #ffffff;
+    --emotion-angry-ink: #0b0b10;
     --emotion-disgust-ink: #ffffff;
     --emotion-fear-ink: #ffffff;
-    --emotion-sad-ink: #ffffff;
+    --emotion-sad-ink: #0b0b10;
     --emotion-surprise-ink: #1f0a12;
     --emotion-neutral-ink: #00140f;
     --background: oklch(0.985 0.003 286);
@@ -86,7 +86,7 @@
     --muted-foreground: oklch(0.5 0.016 286);
     --accent: oklch(0.962 0.018 272.314);
     --accent-foreground: oklch(0.398 0.195 277.366);
-    --destructive: oklch(0.577 0.245 27.325);
+    --destructive: oklch(0.54 0.225 27.325);
     --border: oklch(0.92 0.006 286);
     --input: oklch(0.9 0.008 286);
     --ring: oklch(0.585 0.233 277.117);
