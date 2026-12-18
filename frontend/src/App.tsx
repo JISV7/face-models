@@ -5,7 +5,7 @@ import { AppHeader } from '@/components/app-header'
 import { BackendProvider } from '@/components/backend-provider'
 import { BackendUrlDialog } from '@/components/backend-url-dialog'
 import { PhotoTab } from '@/components/photo/photo-tab'
-import { Card, CardContent } from '@/components/ui/card'
+import { VideoTab } from '@/components/video/video-tab'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 type Tab = 'foto' | 'video'
@@ -52,11 +52,7 @@ export default function App() {
               <PhotoTab />
             </TabsContent>
             <TabsContent value="video">
-              <Card>
-                <CardContent className="py-10 text-center text-sm text-muted-foreground">
-                  Aquí podrás subir un video para analizarlo.
-                </CardContent>
-              </Card>
+              <VideoTab />
             </TabsContent>
           </Tabs>
         </main>
