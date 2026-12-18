@@ -201,7 +201,8 @@ export function PhotoTab() {
                 height={image.height}
                 alt="Foto analizada"
                 className={cn(
-                  'block h-auto max-h-[min(68vh,640px)] w-auto max-w-full rounded-lg transition-opacity',
+                  // Alto disponible: ventana menos encabezado, pestañas, márgenes y pie de la tarjeta.
+                  'block h-auto max-h-[max(16rem,min(640px,calc(100dvh-17.5rem)))] w-auto max-w-full rounded-lg transition-opacity short:max-h-[max(16rem,calc(100dvh-15rem))]',
                   analyzing && 'opacity-70',
                 )}
               />
@@ -232,7 +233,7 @@ export function PhotoTab() {
           </div>
         </Card>
 
-        <Card className="py-5">
+        <Card className="py-5 lg:max-h-[calc(100dvh-11rem)] lg:overflow-y-auto lg:overscroll-contain short:lg:max-h-[calc(100dvh-9.5rem)]">
           <CardContent className="px-5" aria-live="polite" aria-busy={analyzing}>
             <h2 className="sr-only">Resultados del análisis</h2>
             <div

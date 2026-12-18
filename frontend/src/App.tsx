@@ -34,10 +34,10 @@ export default function App() {
       >
         Saltar al contenido
       </a>
-      <div className="mx-auto flex min-h-dvh w-full max-w-[1200px] flex-col gap-6 px-4 py-5 sm:px-6 sm:py-8">
+      <div className="mx-auto flex min-h-dvh w-full max-w-[1200px] flex-col gap-6 px-4 py-5 sm:px-6 sm:py-8 short:gap-4 short:sm:py-5">
         <AppHeader />
         <main id="contenido" tabIndex={-1} className="flex-1 outline-none">
-          <Tabs value={tab} onValueChange={changeTab} className="gap-4">
+          <Tabs value={tab} onValueChange={changeTab} className="gap-4 short:gap-3">
             <TabsList>
               <TabsTrigger value="foto">
                 <ImageIcon aria-hidden="true" />

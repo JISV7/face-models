@@ -4,6 +4,8 @@
 @import "@fontsource-variable/geist";
 
 @custom-variant dark (&:is(.dark *));
+/* Pantallas bajas (portátiles de 720–820 px de alto): se compactan los márgenes verticales. */
+@custom-variant short (@media (max-height: 820px));
 
 @theme inline {
     --font-heading: var(--font-sans);
