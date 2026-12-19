@@ -36,6 +36,7 @@ export async function analyzeImage(
   baseUrl: string,
   file: Blob,
   fileName = "capture.jpg",
+  signal?: AbortSignal,
 ): Promise<AnalyzeResponse> {
   const form = new FormData();
   const name = file instanceof File && file.name ? file.name : fileName;
@@ -44,6 +45,7 @@ export async function analyzeImage(
   const res = await fetch(`${normalizeBaseUrl(baseUrl)}/api/v1/analyze`, {
     method: "POST",
     body: form,
+    signal,
   });
 
   if (!res.ok) {

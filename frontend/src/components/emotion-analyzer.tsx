@@ -24,8 +24,34 @@ type ConnStatus = "idle" | "checking" | "ok" | "error";
 
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
 const ACCEPTED = ["image/jpeg", "image/png", "image/webp", "image/avif"];
+const VIDEO_ACCEPT = "video/mp4,video/webm,video/ogg,video/quicktime";
 // Backend resizes images so the longest side is at most 1024 before analysis.
 const BACKEND_MAX_IMAGE_SIDE = 1024;
+// Live frames are downscaled before upload to keep the analysis loop fluid.
+const LIVE_MAX_FRAME_SIDE = 960;
+// Minimum delay between analyzed frames (the next frame waits for the request).
+const LIVE_FRAME_INTERVAL_MS = 250;
+
+type VideoSource = "file" | "camera";
+
+interface LiveFrameSize {
+  width: number;
+  height: number;
+}
+
+interface RecordedVideo {
+  url: string;
+  mimeType: string;
+}
+
+function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "name" in error &&
+    (error as { name?: string }).name === "AbortError"
+  );
+}
 
 function isEmotionKey(value: string): value is EmotionKey {
   return (EMOTIONS as string[]).includes(value);
@@ -104,6 +130,33 @@ async function makeFaceThumb(
   return canvas.toDataURL("image/jpeg", 0.9);
 }
 
+async function captureVideoFrame(
+  video: HTMLVideoElement,
+): Promise<{ blob: Blob; width: number; height: number } | null> {
+  const sourceWidth = video.videoWidth;
+  const sourceHeight = video.videoHeight;
+  if (!sourceWidth || !sourceHeight) return null;
+
+  const scale = Math.min(
+    1,
+    LIVE_MAX_FRAME_SIDE / Math.max(sourceWidth, sourceHeight),
+  );
+  const width = Math.max(1, Math.round(sourceWidth * scale));
+  const height = Math.max(1, Math.round(sourceHeight * scale));
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.drawImage(video, 0, 0, width, height);
+
+  const blob = await new Promise<Blob | null>((resolve) => {
+    canvas.toBlob((result) => resolve(result), "image/jpeg", 0.8);
+  });
+  return blob ? { blob, width, height } : null;
+}
+
 export function EmotionAnalyzer() {
   const [baseUrl, setBaseUrl] = useState(DEFAULT_BASE_URL);
   const [connStatus, setConnStatus] = useState<ConnStatus>("idle");
@@ -123,15 +176,38 @@ export function EmotionAnalyzer() {
   // camera
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+  const overlayRef = useRef<HTMLCanvasElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const baseUrlRef = useRef(baseUrl);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [cameraReady, setCameraReady] = useState(false);
 
+  // video / live analysis / recording
+  const [videoSource, setVideoSource] = useState<VideoSource>("file");
+  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [isLiveAnalyzing, setIsLiveAnalyzing] = useState(false);
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [liveFrameSize, setLiveFrameSize] = useState<LiveFrameSize | null>(
+    null,
+  );
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordedVideo, setRecordedVideo] = useState<RecordedVideo | null>(
+    null,
+  );
+
   // load base url from storage
   useEffect(() => {
     setBaseUrl(getApiBaseUrl());
   }, []);
+
+  useEffect(() => {
+    baseUrlRef.current = baseUrl;
+  }, [baseUrl]);
 
   // cleanup object URL
   useEffect(() => {
@@ -140,15 +216,54 @@ export function EmotionAnalyzer() {
     };
   }, [previewUrl]);
 
+  // cleanup selected video object URL
+  useEffect(() => {
+    return () => {
+      if (videoUrl) URL.revokeObjectURL(videoUrl);
+    };
+  }, [videoUrl]);
+
+  // cleanup recorded video object URL
+  useEffect(() => {
+    return () => {
+      if (recordedVideo) URL.revokeObjectURL(recordedVideo.url);
+    };
+  }, [recordedVideo]);
+
   const stopCamera = useCallback(() => {
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") {
+      try {
+        recorder.stop();
+      } catch {
+        // ignore recorder stop errors while tearing down
+      }
+    }
+    mediaRecorderRef.current = null;
+    setIsRecording(false);
     if (streamRef.current) {
       for (const track of streamRef.current.getTracks()) track.stop();
       streamRef.current = null;
     }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
+    const currentVideo = videoRef.current;
+    if (currentVideo?.srcObject) {
+      currentVideo.srcObject = null;
     }
     setCameraReady(false);
+  }, []);
+
+  const stopRecording = useCallback(() => {
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") {
+      try {
+        recorder.stop();
+      } catch {
+        mediaRecorderRef.current = null;
+        setIsRecording(false);
+      }
+    } else {
+      setIsRecording(false);
+    }
   }, []);
 
   async function refreshDevices() {
@@ -161,9 +276,12 @@ export function EmotionAnalyzer() {
     }
   }
 
-  // Manage camera lifecycle by mode / selected device.
+  const cameraActive =
+    mode === "photo" || (mode === "video" && videoSource === "camera");
+
+  // Manage camera lifecycle by mode / video source / selected device.
   useEffect(() => {
-    if (mode !== "photo" && mode !== "video") {
+    if (!cameraActive) {
       stopCamera();
       return;
     }
@@ -176,6 +294,7 @@ export function EmotionAnalyzer() {
     async function initCamera() {
       if (!navigator.mediaDevices?.getUserMedia) {
         setCameraError("Este navegador no soporta acceso a cámara.");
+        setIsLiveAnalyzing(false);
         return;
       }
       try {
@@ -207,6 +326,7 @@ export function EmotionAnalyzer() {
         }
       } catch (err) {
         if (cancelled) return;
+        setIsLiveAnalyzing(false);
         const msg =
           err instanceof Error
             ? err.message
@@ -221,7 +341,128 @@ export function EmotionAnalyzer() {
       cancelled = true;
       stopCamera();
     };
-  }, [mode, selectedDeviceId, stopCamera]);
+  }, [cameraActive, selectedDeviceId, stopCamera]);
+
+  // Live analysis loop for both video file playback and camera preview.
+  // Sends one frame at a time: the next frame starts only after the previous
+  // request finishes, so the backend is never flooded.
+  useEffect(() => {
+    if (mode !== "video" || !isLiveAnalyzing) return;
+
+    let cancelled = false;
+    let timer: number | null = null;
+    const controller = new AbortController();
+
+    async function analyzeNextFrame() {
+      if (cancelled) return;
+      const video = videoRef.current;
+      const hasFrame =
+        !!video &&
+        video.readyState >= 2 &&
+        video.videoWidth > 0 &&
+        video.videoHeight > 0;
+      const isPlaying =
+        !!video &&
+        (videoSource === "camera" || (!video.paused && !video.ended));
+      let failed = false;
+
+      if (hasFrame && isPlaying && video) {
+        try {
+          const frame = await captureVideoFrame(video);
+          if (frame && !cancelled) {
+            const data = await analyzeImage(
+              baseUrlRef.current,
+              frame.blob,
+              "frame.jpg",
+              controller.signal,
+            );
+            if (!cancelled) {
+              setLiveFrameSize({ width: frame.width, height: frame.height });
+              setResult(data);
+              setLiveError(null);
+            }
+          }
+        } catch (err) {
+          if (!cancelled && !isAbortError(err)) {
+            failed = true;
+            setLiveError(
+              err instanceof Error
+                ? err.message
+                : "Error al analizar el frame del video.",
+            );
+          }
+        }
+      }
+
+      if (!cancelled) {
+        const delay = failed ? 1000 : LIVE_FRAME_INTERVAL_MS;
+        timer = window.setTimeout(() => void analyzeNextFrame(), delay);
+      }
+    }
+
+    void analyzeNextFrame();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [isLiveAnalyzing, mode, videoSource]);
+
+  // Draw face boxes over the live video while analysis is running.
+  useEffect(() => {
+    const canvas = overlayRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (!isLiveAnalyzing || mode !== "video" || !result || !liveFrameSize) {
+      return;
+    }
+    if (result.faces.length === 0) return;
+    const video = videoRef.current;
+    if (!video) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, Math.round(rect.width * dpr));
+    canvas.height = Math.max(1, Math.round(rect.height * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const intrinsicWidth = video.videoWidth || liveFrameSize.width;
+    const intrinsicHeight = video.videoHeight || liveFrameSize.height;
+    const fit = Math.min(
+      rect.width / intrinsicWidth,
+      rect.height / intrinsicHeight,
+    );
+    const drawnWidth = intrinsicWidth * fit;
+    const drawnHeight = intrinsicHeight * fit;
+    const offsetX = (rect.width - drawnWidth) / 2;
+    const offsetY = (rect.height - drawnHeight) / 2;
+
+    for (const face of result.faces) {
+      const faceX =
+        offsetX + (face.region.x / liveFrameSize.width) * drawnWidth;
+      const faceY =
+        offsetY + (face.region.y / liveFrameSize.height) * drawnHeight;
+      const faceW = (face.region.w / liveFrameSize.width) * drawnWidth;
+      const faceH = (face.region.h / liveFrameSize.height) * drawnHeight;
+      ctx.strokeStyle = "#0f766e";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(faceX, faceY, faceW, faceH);
+
+      const label = `${emotionLabel(dominantKey(face))} ${confidenceFor(face).toFixed(0)}%`;
+      ctx.font = "600 12px system-ui, -apple-system, sans-serif";
+      const textWidth = ctx.measureText(label).width;
+      const labelY = Math.max(0, faceY - 22);
+      ctx.fillStyle = "rgba(15, 118, 110, 0.92)";
+      ctx.fillRect(faceX, labelY, textWidth + 14, 20);
+      ctx.fillStyle = "#ffffff";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, faceX + 7, labelY + 10);
+    }
+  }, [isLiveAnalyzing, liveFrameSize, mode, result]);
 
   async function handleTestConnection() {
     const normalized = normalizeBaseUrl(baseUrl);
@@ -351,11 +592,158 @@ export function EmotionAnalyzer() {
     await runAnalysis(blob, "captura.jpg");
   }
 
+  function clearVideoSelection() {
+    setIsLiveAnalyzing(false);
+    setVideoFile(null);
+    setVideoUrl(null);
+    setLiveFrameSize(null);
+    setLiveError(null);
+    if (videoInputRef.current) videoInputRef.current.value = "";
+    resetAnalysis();
+  }
+
+  function handleVideoFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0] ?? null;
+    if (!file) return;
+    const looksLikeVideo =
+      file.type.startsWith("video/") ||
+      /\.(mp4|m4v|webm|mov|ogv|ogg)$/i.test(file.name);
+    if (!looksLikeVideo) {
+      setLiveError("Formato no soportado. Usa MP4, WebM, MOV u OGG.");
+      e.target.value = "";
+      return;
+    }
+    setIsLiveAnalyzing(false);
+    setLiveFrameSize(null);
+    setLiveError(null);
+    setVideoFile(file);
+    setVideoUrl(URL.createObjectURL(file));
+    e.target.value = "";
+    resetAnalysis();
+  }
+
+  function handleVideoSourceChange(source: VideoSource) {
+    if (source === videoSource) return;
+    setIsLiveAnalyzing(false);
+    setLiveFrameSize(null);
+    setLiveError(null);
+    resetAnalysis();
+    setVideoSource(source);
+  }
+
+  function toggleLiveAnalysis() {
+    if (isLiveAnalyzing) {
+      setIsLiveAnalyzing(false);
+      return;
+    }
+    if (mode !== "video") return;
+    if (videoSource === "camera") {
+      if (!cameraReady) {
+        setLiveError("La cámara aún no está lista para analizar.");
+        return;
+      }
+    } else {
+      const video = videoRef.current;
+      if (!video || !videoUrl) {
+        setLiveError("Selecciona un video primero.");
+        return;
+      }
+      if (video.ended) video.currentTime = 0;
+      void video.play().catch(() => undefined);
+    }
+    setLiveError(null);
+    resetAnalysis();
+    setLiveFrameSize(null);
+    setIsLiveAnalyzing(true);
+  }
+
+  function startRecording() {
+    const stream = streamRef.current;
+    if (!stream || !cameraReady) {
+      setLiveError("La cámara aún no está lista para grabar.");
+      return;
+    }
+    if (typeof MediaRecorder === "undefined") {
+      setLiveError(
+        "Este navegador no soporta grabación de video (MediaRecorder).",
+      );
+      return;
+    }
+    const candidates = [
+      "video/webm;codecs=vp9",
+      "video/webm;codecs=vp8",
+      "video/webm",
+      "video/mp4",
+    ];
+    const mimeType = candidates.find((type) =>
+      MediaRecorder.isTypeSupported?.(type),
+    );
+    try {
+      const recorder = new MediaRecorder(
+        stream,
+        mimeType ? { mimeType } : undefined,
+      );
+      recordedChunksRef.current = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) recordedChunksRef.current.push(event.data);
+      };
+      recorder.onerror = () => {
+        setLiveError("Error durante la grabación de video.");
+        setIsRecording(false);
+        mediaRecorderRef.current = null;
+      };
+      recorder.onstop = () => {
+        mediaRecorderRef.current = null;
+        setIsRecording(false);
+        const chunks = recordedChunksRef.current;
+        recordedChunksRef.current = [];
+        if (chunks.length === 0) return;
+        const type = recorder.mimeType || "video/webm";
+        const blob = new Blob(chunks, { type });
+        setRecordedVideo({ url: URL.createObjectURL(blob), mimeType: type });
+      };
+      recorder.start(250);
+      mediaRecorderRef.current = recorder;
+      setIsRecording(true);
+      setLiveError(null);
+    } catch (err) {
+      setLiveError(
+        err instanceof Error
+          ? `No se pudo iniciar la grabación: ${err.message}`
+          : "No se pudo iniciar la grabación.",
+      );
+    }
+  }
+
+  function handleToggleRecording() {
+    if (isRecording) {
+      stopRecording();
+    } else {
+      startRecording();
+    }
+  }
+
+  function handleModeChange(nextMode: Mode) {
+    if (nextMode === mode) return;
+    setIsLiveAnalyzing(false);
+    setLiveFrameSize(null);
+    setLiveError(null);
+    if (nextMode === "video" || mode === "video") {
+      resetAnalysis();
+    }
+    setMode(nextMode);
+  }
+
   // build face thumbnails when we have a result + source image
   useEffect(() => {
     let cancelled = false;
     async function buildThumbs() {
-      if (!result || !sourceDataUrl || result.faces.length === 0) {
+      if (
+        mode === "video" ||
+        !result ||
+        !sourceDataUrl ||
+        result.faces.length === 0
+      ) {
         setFaceThumbs({});
         return;
       }
@@ -375,10 +763,12 @@ export function EmotionAnalyzer() {
     return () => {
       cancelled = true;
     };
-  }, [result, sourceDataUrl]);
+  }, [mode, result, sourceDataUrl]);
 
   const faces = result?.faces ?? [];
   const multi = faces.length > 1;
+  const showSpinner =
+    isAnalyzing || (mode === "video" && isLiveAnalyzing && !result);
 
   const statusColor =
     connStatus === "ok"
@@ -404,15 +794,15 @@ export function EmotionAnalyzer() {
         <header className="mb-6 flex flex-col gap-4 rounded-2xl border border-border bg-surface/90 p-5 shadow-sm backdrop-blur sm:flex-row sm:items-end sm:justify-between">
           <div className="space-y-2">
             <p className="inline-flex w-fit items-center rounded-full bg-accent-soft px-3 py-1 text-xs font-semibold tracking-wide text-accent-strong">
-              DEMO LOCAL · DEEPFACE
+              DEMO LOCAL · EMOTIEFFLIB
             </p>
             <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
               Reconocimiento de emociones
             </h1>
             <p className="max-w-2xl text-sm leading-6 text-muted">
-              Sube una imagen o captura una foto para detectar rostros y estimar
-              emociones. El modo video muestra la interfaz de cámara (sin
-              análisis por ahora).
+              Sube una imagen, captura una foto o analiza video en tiempo real
+              desde un archivo o la cámara en vivo para detectar rostros y
+              estimar emociones.
             </p>
           </div>
 
@@ -473,7 +863,7 @@ export function EmotionAnalyzer() {
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setMode(tab.id)}
+                  onClick={() => handleModeChange(tab.id)}
                   className={`rounded-lg px-3 py-2 text-sm font-medium transition ${
                     mode === tab.id
                       ? "bg-white text-accent-strong shadow-sm ring-1 ring-border"
@@ -624,95 +1014,224 @@ export function EmotionAnalyzer() {
 
             {mode === "video" && (
               <div className="space-y-4">
-                <div className="flex items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
-                  <div>
-                    <p className="text-sm font-medium text-amber-900">
-                      Modo video (solo GUI)
-                    </p>
-                    <p className="mt-0.5 text-xs text-amber-800">
-                      La interfaz está lista, pero el análisis de video no está
-                      habilitado por ahora.
-                    </p>
-                  </div>
-                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
-                    Próximamente
-                  </span>
+                <div className="inline-flex rounded-xl border border-border bg-surface-muted p-1">
+                  {(
+                    [
+                      { id: "file", label: "Archivo de video" },
+                      { id: "camera", label: "Cámara en vivo" },
+                    ] as const
+                  ).map((source) => (
+                    <button
+                      key={source.id}
+                      type="button"
+                      onClick={() => handleVideoSourceChange(source.id)}
+                      className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
+                        videoSource === source.id
+                          ? "bg-white text-accent-strong shadow-sm ring-1 ring-border"
+                          : "text-muted hover:text-foreground"
+                      }`}
+                    >
+                      {source.label}
+                    </button>
+                  ))}
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
-                  <div>
-                    <label
-                      htmlFor="camera-select-video"
-                      className="mb-1.5 block text-xs font-medium text-muted"
-                    >
-                      Cámara
-                    </label>
-                    <select
-                      id="camera-select-video"
-                      value={selectedDeviceId}
-                      onChange={(e) => setSelectedDeviceId(e.target.value)}
-                      className="w-full rounded-lg border border-border-strong bg-white px-3 py-2 text-sm text-foreground outline-none ring-accent/20 focus:ring-4"
-                    >
-                      {devices.length === 0 ? (
-                        <option value="">Cámara predeterminada</option>
-                      ) : (
-                        devices.map((d, i) => (
-                          <option
-                            key={d.deviceId || `cam-v-${i}`}
-                            value={d.deviceId}
+                {videoSource === "file" && (
+                  <div className="space-y-4">
+                    <div className="rounded-xl border border-dashed border-border-strong bg-surface-muted/50 p-4 text-center">
+                      <p className="text-sm font-medium text-foreground">
+                        Sube un video para analizarlo mientras se reproduce
+                      </p>
+                      <p className="mt-1 text-xs text-muted">
+                        MP4, WebM, MOV u OGG · un frame a la vez en tiempo real
+                      </p>
+                      <label className="mt-3 inline-flex cursor-pointer items-center rounded-lg border border-border bg-white px-4 py-2 text-sm font-medium text-foreground shadow-sm transition hover:bg-[#f8fbfa]">
+                        Seleccionar video
+                        <input
+                          ref={videoInputRef}
+                          type="file"
+                          accept={VIDEO_ACCEPT}
+                          className="hidden"
+                          onChange={handleVideoFileChange}
+                        />
+                      </label>
+                      {videoFile ? (
+                        <p className="mt-3 text-xs text-muted">
+                          Archivo:{" "}
+                          <span className="font-medium text-foreground">
+                            {videoFile.name}
+                          </span>{" "}
+                          · {(videoFile.size / (1024 * 1024)).toFixed(1)} MB
+                        </p>
+                      ) : null}
+                    </div>
+
+                    {videoUrl ? (
+                      <>
+                        <div className="relative overflow-hidden rounded-xl border border-border bg-[#111817]">
+                          {/* biome-ignore lint/a11y/useMediaCaption: el video lo sube el usuario y no incluye pista de subtítulos. */}
+                          <video
+                            ref={videoRef}
+                            src={videoUrl}
+                            controls
+                            playsInline
+                            className="aspect-[4/3] w-full object-contain"
+                            onEnded={() => setIsLiveAnalyzing(false)}
+                            onError={() => {
+                              setIsLiveAnalyzing(false);
+                              setLiveError(
+                                "No se pudo reproducir el video seleccionado (códec no soportado por el navegador).",
+                              );
+                            }}
+                          />
+                          <canvas
+                            ref={overlayRef}
+                            className="pointer-events-none absolute inset-0 h-full w-full"
+                          />
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={toggleLiveAnalysis}
+                            className="rounded-lg bg-accent px-4 py-2.5 text-sm font-medium text-white transition hover:bg-accent-strong"
                           >
-                            {d.label || `Cámara ${i + 1}`}
-                          </option>
-                        ))
-                      )}
-                    </select>
+                            {isLiveAnalyzing
+                              ? "Pausar análisis"
+                              : "Iniciar análisis en tiempo real"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={clearVideoSelection}
+                            className="rounded-lg border border-border bg-white px-4 py-2.5 text-sm font-medium text-foreground hover:bg-surface-muted"
+                          >
+                            Quitar video
+                          </button>
+                          <span className="text-xs text-muted">
+                            {isLiveAnalyzing
+                              ? "Analizando el video mientras se reproduce."
+                              : "El video se analiza mientras se reproduce; puedes pausar o mover la línea de tiempo."}
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="flex min-h-[160px] items-center justify-center rounded-xl border border-border bg-[#f3f6f5] px-6 text-center text-sm text-muted">
+                        Selecciona un video para verlo y analizarlo aquí.
+                      </div>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void refreshDevices()}
-                    className="rounded-lg border border-border bg-white px-3 py-2 text-sm font-medium text-foreground hover:bg-surface-muted"
-                  >
-                    Actualizar cámaras
-                  </button>
-                </div>
-
-                <div className="overflow-hidden rounded-xl border border-border bg-[#111817]">
-                  <video
-                    ref={videoRef}
-                    autoPlay
-                    playsInline
-                    muted
-                    className="aspect-[4/3] w-full object-contain"
-                  />
-                </div>
-                {cameraError ? (
-                  <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-                    {cameraError}
-                  </p>
-                ) : (
-                  <p className="text-xs text-muted">
-                    Vista previa de cámara. El análisis por video se agregará
-                    después.
-                  </p>
                 )}
 
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    disabled
-                    className="rounded-lg bg-accent px-4 py-2.5 text-sm font-medium text-white opacity-50"
-                    title="Disponible próximamente"
-                  >
-                    Iniciar grabación
-                  </button>
-                  <button
-                    type="button"
-                    disabled
-                    className="rounded-lg border border-border bg-white px-4 py-2.5 text-sm font-medium text-foreground opacity-50"
-                  >
-                    Detener
-                  </button>
-                </div>
+                {videoSource === "camera" && (
+                  <div className="space-y-4">
+                    <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+                      <div>
+                        <label
+                          htmlFor="camera-select-video"
+                          className="mb-1.5 block text-xs font-medium text-muted"
+                        >
+                          Cámara
+                        </label>
+                        <select
+                          id="camera-select-video"
+                          value={selectedDeviceId}
+                          onChange={(e) => setSelectedDeviceId(e.target.value)}
+                          className="w-full rounded-lg border border-border-strong bg-white px-3 py-2 text-sm text-foreground outline-none ring-accent/20 focus:ring-4"
+                        >
+                          {devices.length === 0 ? (
+                            <option value="">Cámara predeterminada</option>
+                          ) : (
+                            devices.map((d, i) => (
+                              <option
+                                key={d.deviceId || `cam-v-${i}`}
+                                value={d.deviceId}
+                              >
+                                {d.label || `Cámara ${i + 1}`}
+                              </option>
+                            ))
+                          )}
+                        </select>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void refreshDevices()}
+                        className="rounded-lg border border-border bg-white px-3 py-2 text-sm font-medium text-foreground hover:bg-surface-muted"
+                      >
+                        Actualizar cámaras
+                      </button>
+                    </div>
+
+                    <div className="relative overflow-hidden rounded-xl border border-border bg-[#111817]">
+                      <video
+                        ref={videoRef}
+                        autoPlay
+                        playsInline
+                        muted
+                        className="aspect-[4/3] w-full object-contain"
+                      />
+                      <canvas
+                        ref={overlayRef}
+                        className="pointer-events-none absolute inset-0 h-full w-full"
+                      />
+                      {isRecording ? (
+                        <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-red-600/90 px-2.5 py-1 text-[11px] font-semibold text-white">
+                          <span className="h-2 w-2 animate-pulse rounded-full bg-white" />
+                          Grabando
+                        </span>
+                      ) : null}
+                    </div>
+                    {cameraError ? (
+                      <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                        {cameraError}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-muted">
+                        {cameraReady
+                          ? "Cámara lista. Puedes analizar en tiempo real y grabar el video de forma independiente."
+                          : "Iniciando cámara... (si el navegador lo pide, permite el acceso)."}
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={toggleLiveAnalysis}
+                        disabled={!cameraReady}
+                        className="rounded-lg bg-accent px-4 py-2.5 text-sm font-medium text-white transition hover:bg-accent-strong disabled:opacity-50"
+                      >
+                        {isLiveAnalyzing
+                          ? "Detener análisis"
+                          : "Iniciar análisis en vivo"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleToggleRecording}
+                        disabled={!cameraReady}
+                        className={`rounded-lg px-4 py-2.5 text-sm font-medium transition disabled:opacity-50 ${
+                          isRecording
+                            ? "bg-red-600 text-white hover:bg-red-700"
+                            : "border border-border bg-white text-foreground hover:bg-surface-muted"
+                        }`}
+                      >
+                        {isRecording ? "Detener grabación" : "Grabar"}
+                      </button>
+                      {recordedVideo ? (
+                        <a
+                          href={recordedVideo.url}
+                          download={`grabacion-emociones.${recordedVideo.mimeType.includes("mp4") ? "mp4" : "webm"}`}
+                          className="rounded-lg border border-accent/40 bg-accent-soft px-4 py-2.5 text-sm font-medium text-accent-strong transition hover:bg-accent/15"
+                        >
+                          Descargar grabación
+                        </a>
+                      ) : null}
+                    </div>
+                  </div>
+                )}
+
+                {liveError ? (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                    {liveError}
+                  </p>
+                ) : null}
               </div>
             )}
 
@@ -743,7 +1262,7 @@ export function EmotionAnalyzer() {
                       ? "Selecciona una imagen para ver la vista previa."
                       : mode === "photo"
                         ? "La captura aparecerá aquí después de tomar la foto."
-                        : "La vista previa de la cámara se muestra arriba (modo video: solo GUI)."}
+                        : "El video y su análisis en tiempo real se muestran arriba; los resultados aparecen a la derecha."}
                   </div>
                 )}
               </div>
@@ -765,24 +1284,38 @@ export function EmotionAnalyzer() {
               </h2>
               {result ? (
                 <span className="rounded-full bg-surface-muted px-2.5 py-1 text-xs font-medium text-muted">
-                  Modelo: DeepFace
+                  Modelo: EmotiEffLib
                 </span>
               ) : null}
             </div>
 
-            {isAnalyzing ? (
+            {mode === "video" && isLiveAnalyzing ? (
+              <div className="mb-3 flex items-center gap-2 rounded-lg border border-accent/30 bg-accent-soft/60 px-3 py-2 text-xs font-medium text-accent-strong">
+                <span className="h-2 w-2 animate-pulse rounded-full bg-accent-strong" />
+                Análisis en tiempo real activo
+                {result
+                  ? ` · ${result.latency_ms.toFixed(0)} ms por frame`
+                  : ""}
+              </div>
+            ) : null}
+
+            {showSpinner ? (
               <div className="flex min-h-[260px] flex-col items-center justify-center rounded-xl border border-border bg-surface-muted/40 px-6 text-center">
                 <div className="mb-3 h-9 w-9 animate-spin rounded-full border-2 border-accent/20 border-t-accent" />
                 <p className="text-sm font-medium text-foreground">
-                  Analizando imagen...
+                  {mode === "video"
+                    ? "Analizando video en tiempo real..."
+                    : "Analizando imagen..."}
                 </p>
                 <p className="mt-1 text-xs text-muted">
-                  Esto puede tardar unos segundos la primera vez.
+                  {mode === "video"
+                    ? "El primer resultado aparecerá en cuanto el video se esté reproduciendo."
+                    : "Esto puede tardar unos segundos la primera vez."}
                 </p>
               </div>
             ) : null}
 
-            {!isAnalyzing && !result ? (
+            {!showSpinner && !result ? (
               <div className="flex min-h-[260px] flex-col items-center justify-center rounded-xl border border-dashed border-border bg-surface-muted/30 px-6 text-center">
                 <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-accent-soft text-accent">
                   <svg
@@ -804,13 +1337,13 @@ export function EmotionAnalyzer() {
                   Aún no hay resultados
                 </p>
                 <p className="mt-1 max-w-sm text-xs leading-5 text-muted">
-                  Sube una imagen o captura una foto y presiona analizar para
-                  ver las emociones detectadas.
+                  Sube una imagen, captura una foto o inicia el análisis de
+                  video para ver las emociones detectadas.
                 </p>
               </div>
             ) : null}
 
-            {!isAnalyzing && result && result.faces_detected === 0 ? (
+            {!showSpinner && result && result.faces_detected === 0 ? (
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-4">
                 <p className="text-sm font-medium text-amber-900">
                   No se detectaron rostros
@@ -822,7 +1355,7 @@ export function EmotionAnalyzer() {
               </div>
             ) : null}
 
-            {!isAnalyzing && result && faces.length > 0 ? (
+            {!showSpinner && result && faces.length > 0 ? (
               <div className="space-y-4">
                 <p className="text-sm text-muted">
                   {multi
@@ -839,7 +1372,7 @@ export function EmotionAnalyzer() {
 
                     return (
                       <div
-                        key={`face-${index}-${face.region.x}-${face.region.y}`}
+                        key={`face-${face.region.x}-${face.region.y}-${face.region.w}-${face.region.h}`}
                         className="overflow-hidden rounded-xl border border-border bg-white"
                       >
                         <button

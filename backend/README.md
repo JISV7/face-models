@@ -99,5 +99,6 @@ Local URL for the frontend (when testing locally): `http://127.0.0.1:8000`.
 
 - Quick Tunnel URL is ephemeral and request-limited (not for production) — fine for the video demo.
 - First request is slower if warm-up didn't run; the notebook/app warms up the YOLOv11n detector and EmotiEffLib model before serving.
+- Video mode is handled entirely by the frontend: uploaded videos (while playing) and live camera previews are sampled frame by frame on a canvas, sending one JPEG frame at a time to the same `POST /api/v1/analyze` endpoint. A new frame is only sent after the previous response finishes, so the backend is never flooded; live camera mode can also record the stream locally with `MediaRecorder` and download it.
 - Emotion confidence is EmotiEffLib's probability (0-100 scale) for the dominant label; the UI should display it as returned.
 - Detected boxes are deduplicated (IoU >= 0.5) as a safety net against duplicate faces, and uploads are decoded with Pillow first (resized to max 1024 px) so EXIF orientation and AVIF files work.
